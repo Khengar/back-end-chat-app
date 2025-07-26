@@ -8,7 +8,7 @@ from flask_jwt_extended import JWTManager, create_access_token, jwt_required, ge
 from flask_socketio import SocketIO, emit, join_room, leave_room
 from flask_cors import CORS
 from werkzeug.security import generate_password_hash, check_password_hash
-import os
+import os # This import is crucial for environment variables
 from datetime import datetime 
 
 # Your existing imports for steganography handlers
@@ -30,25 +30,26 @@ app = Flask(__name__)
 CORS(app, resources={r"/*": {"origins": "*"}}) # Enable CORS for all origins (for hackathon)
 app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
 
-# --- DATABASE CONFIGURATION CHANGE ---
-# Use an environment variable for the database URI.
-# Render will provide this 'DATABASE_URL' environment variable from your Supabase connection string.
-# 'sqlite:///site.db' is a fallback for local development if DATABASE_URL isn't set.
+# --- DATABASE CONFIGURATION CHANGE FOR POSTGRESQL ---
+# This line tells Flask-SQLAlchemy to look for a 'DATABASE_URL' environment variable.
+# On Render, you will set this variable with your Supabase PostgreSQL connection string.
+# The 'sqlite:///site.db' is a fallback for local development if DATABASE_URL isn't set.
 app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('DATABASE_URL', 'sqlite:///site.db')
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
-# --- SECRETS CONFIGURATION CHANGE ---
-# Use environment variables for secrets - ABSOLUTELY ESSENTIAL FOR PRODUCTION
-# Set these STRONG, RANDOM values as environment variables on Render.
-app.config['JWT_SECRET_KEY'] = os.environ.get('JWT_SECRET_KEY', 'your_super_secret_jwt_key') # CHANGE THIS IN PRODUCTION
-app.config['SECRET_KEY'] = os.environ.get('FLASK_SECRET_KEY', 'another_secret_key_for_flask_socketio') # CHANGE THIS TOO
+# --- SECRETS CONFIGURATION CHANGE FOR PRODUCTION ---
+# These lines use environment variables for sensitive keys.
+# You MUST set JWT_SECRET_KEY and FLASK_SECRET_KEY as strong, random environment variables on Render.
+app.config['JWT_SECRET_KEY'] = os.environ.get('JWT_SECRET_KEY', 'your_super_secret_jwt_key_default') # Replace default with a strong value in prod env var
+app.config['SECRET_KEY'] = os.environ.get('FLASK_SECRET_KEY', 'another_secret_key_for_flask_socketio_default') # Replace default with a strong value in prod env var
 
 db = SQLAlchemy(app)
 jwt = JWTManager(app)
-socketio = SocketIO(app, cors_allowed_origins="*") # Enable CORS for SocketIO
+# Configure SocketIO to allow connections from your frontend on Render
+socketio = SocketIO(app, cors_allowed_origins="*")
 connected_users = {} # Format: { user_id: [sid1, sid2, ...] }
 
-# --- Database Models (Add these) ---
+# --- Database Models (Make sure these are correctly defined) ---
 class User(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     username = db.Column(db.String(80), unique=True, nullable=False)
@@ -239,9 +240,8 @@ def run_extract(media_type, file, key_hex, algorithm):
         print(f"DEBUG: Decrypt_message returned None for algo {algo}. Hidden data was: {hidden_data[:20]}...") # Log portion of hidden data
         raise ValueError("Decryption failed. Unknown reason.")
 
-# --- API Routes (Extend these) ---
+# --- API Routes ---
 
-# Existing /embed and /extract routes:
 @app.route("/embed", methods=['POST'])
 @jwt_required()
 def embed_route():
@@ -281,7 +281,7 @@ def extract_route():
         traceback.print_exc()
         return jsonify({"error": str(e)}), 500
 
-# New User/Auth Routes
+# User/Auth Routes
 @app.route('/api/register', methods=['POST'])
 def register():
     username = request.json.get('username', None)
@@ -311,7 +311,7 @@ def login():
     access_token = create_access_token(identity=str(user.id))
     return jsonify(access_token=access_token, user_id=user.id, username=user.username), 200
 
-# New Friend Request Routes
+# Friend Request Routes
 @app.route('/api/friend_requests/send', methods=['POST'])
 @jwt_required()
 def send_friend_request():
@@ -401,7 +401,7 @@ def get_friends():
         if friend_user:
             friend_users.append({"id": friend_user.id, "username": friend_user.username})
 
-    # Remove duplicates if any (e.g., if a user sends request to self logic wasn't fully robust, though it should be prevented)
+    # Remove duplicates if any
     unique_friends = []
     seen_ids = set()
     for friend in friend_users:
@@ -411,7 +411,7 @@ def get_friends():
 
     return jsonify(unique_friends), 200
 
-# --- SocketIO Event Handlers ---
+# SocketIO Event Handlers
 @socketio.on('connect')
 def handle_connect():
     print(f"Client connected: {request.sid}")
@@ -593,4 +593,5 @@ if __name__ == "__main__":
     
     # For local development, you might uncomment this line to run directly without Gunicorn
     # socketio.run(app, debug=True, host='0.0.0.0', port=5000)
-    # This line was previously eventlet.wsgi.server(...) but is removed for Gunicorn deployment.
+    # The line below (eventlet.wsgi.server...) was removed for Gunicorn deployment.
+    # eventlet.wsgi.server(eventlet.listen(('', 5000)), app)
