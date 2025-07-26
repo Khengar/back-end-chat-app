@@ -12,9 +12,9 @@ import os
 from datetime import datetime 
 
 # Your existing imports for steganography handlers
+# Make sure these files (encryption/, steganography/) are also in your backend directory
 from encryption import aes_handler, chacha_handler, salsa20_handler, cast128_handler, blowfish_handler
 from steganography.image_handler import hide_message_in_image, extract_message_from_image
-# Assuming these are correct and not the current focus of the issue
 from steganography.audio_handler import hide_message_in_audio, extract_message_from_audio 
 from steganography.video_handler import hide_message_in_video, extract_message_from_video 
 from Cryptodome.Random import get_random_bytes
@@ -29,10 +29,19 @@ os.makedirs(OUTPUT_FOLDER, exist_ok=True)
 app = Flask(__name__)
 CORS(app, resources={r"/*": {"origins": "*"}}) # Enable CORS for all origins (for hackathon)
 app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
-app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///site.db' # SQLite database
+
+# --- DATABASE CONFIGURATION CHANGE ---
+# Use an environment variable for the database URI.
+# Render will provide this 'DATABASE_URL' environment variable from your Supabase connection string.
+# 'sqlite:///site.db' is a fallback for local development if DATABASE_URL isn't set.
+app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('DATABASE_URL', 'sqlite:///site.db')
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-app.config['JWT_SECRET_KEY'] = 'your_super_secret_jwt_key' # CHANGE THIS IN PRODUCTION
-app.config['SECRET_KEY'] = 'another_secret_key_for_flask_socketio' # CHANGE THIS TOO
+
+# --- SECRETS CONFIGURATION CHANGE ---
+# Use environment variables for secrets - ABSOLUTELY ESSENTIAL FOR PRODUCTION
+# Set these STRONG, RANDOM values as environment variables on Render.
+app.config['JWT_SECRET_KEY'] = os.environ.get('JWT_SECRET_KEY', 'your_super_secret_jwt_key') # CHANGE THIS IN PRODUCTION
+app.config['SECRET_KEY'] = os.environ.get('FLASK_SECRET_KEY', 'another_secret_key_for_flask_socketio') # CHANGE THIS TOO
 
 db = SQLAlchemy(app)
 jwt = JWTManager(app)
@@ -315,13 +324,13 @@ def send_friend_request():
     recipient = User.query.filter_by(username=recipient_username).first()
     if not recipient:
         return jsonify({"msg": "Recipient not found"}), 404
-    if recipient.id == current_user_id:
+    if recipient.id == int(current_user_id): # Ensure type consistency
         return jsonify({"msg": "Cannot send request to self"}), 400
 
     # Check if request already exists (pending or accepted)
     existing_request = Friendship.query.filter(
-        ((Friendship.requester_id == current_user_id) & (Friendship.accepter_id == recipient.id)) |
-        ((Friendship.requester_id == recipient.id) & (Friendship.accepter_id == current_user_id))
+        ((Friendship.requester_id == int(current_user_id)) & (Friendship.accepter_id == recipient.id)) |
+        ((Friendship.requester_id == recipient.id) & (Friendship.accepter_id == int(current_user_id)))
     ).first()
 
     if existing_request:
@@ -330,7 +339,7 @@ def send_friend_request():
         elif existing_request.status == 'accepted':
             return jsonify({"msg": "Already friends"}), 409
 
-    new_request = Friendship(requester_id=current_user_id, accepter_id=recipient.id, status='pending')
+    new_request = Friendship(requester_id=int(current_user_id), accepter_id=recipient.id, status='pending')
     db.session.add(new_request)
     db.session.commit()
     return jsonify({"msg": "Friend request sent"}), 201
@@ -346,7 +355,7 @@ def accept_friend_request():
 
     friend_request = Friendship.query.filter_by(
         requester_id=requester_id,
-        accepter_id=current_user_id,
+        accepter_id=int(current_user_id),
         status='pending'
     ).first()
 
@@ -361,7 +370,7 @@ def accept_friend_request():
 @jwt_required()
 def get_pending_friend_requests():
     current_user_id = get_jwt_identity()
-    pending_requests = Friendship.query.filter_by(accepter_id=current_user_id, status='pending').all()
+    pending_requests = Friendship.query.filter_by(accepter_id=int(current_user_id), status='pending').all()
 
     requesters = []
     for req in pending_requests:
@@ -377,9 +386,9 @@ def get_friends():
     current_user_id = get_jwt_identity()
 
     # Get friends where current_user is requester
-    friends_as_requester = Friendship.query.filter_by(requester_id=current_user_id, status='accepted').all()
+    friends_as_requester = Friendship.query.filter_by(requester_id=int(current_user_id), status='accepted').all()
     # Get friends where current_user is accepter
-    friends_as_accepter = Friendship.query.filter_by(accepter_id=current_user_id, status='accepted').all()
+    friends_as_accepter = Friendship.query.filter_by(accepter_id=int(current_user_id), status='accepted').all()
 
     friend_users = []
     for fship in friends_as_requester:
@@ -529,17 +538,17 @@ def search_users():
 
     users = User.query.filter(
         User.username.ilike(f'%{query}%'),
-        User.id != current_user_id
+        User.id != int(current_user_id) # Ensure type consistency
     ).all()
 
     friends_and_pending_ids = set()
     friendships = Friendship.query.filter(
-        (Friendship.requester_id == current_user_id) |
-        (Friendship.accepter_id == current_user_id)
+        (Friendship.requester_id == int(current_user_id)) |
+        (Friendship.accepter_id == int(current_user_id))
     ).all()
     
     for fship in friendships:
-        if fship.requester_id == current_user_id:
+        if fship.requester_id == int(current_user_id):
             friends_and_pending_ids.add(fship.accepter_id)
         else: 
             friends_and_pending_ids.add(fship.requester_id)
@@ -574,7 +583,14 @@ def get_message_history(friend_id):
 
     return jsonify([msg.to_dict() for msg in messages]), 200
 
+# --- This __name__ == "__main__" block is for local development only ---
+# On Render, your app will be run by Gunicorn, not directly from this block.
 if __name__ == "__main__":
     with app.app_context():
-        db.create_all() # Create database tables
-    eventlet.wsgi.server(eventlet.listen(('', 5000)), app)
+        # This will create database tables based on your models in the connected database.
+        # When deploying to Render, this will interact with your Supabase PostgreSQL.
+        db.create_all() 
+    
+    # For local development, you might uncomment this line to run directly without Gunicorn
+    # socketio.run(app, debug=True, host='0.0.0.0', port=5000)
+    # This line was previously eventlet.wsgi.server(...) but is removed for Gunicorn deployment.
